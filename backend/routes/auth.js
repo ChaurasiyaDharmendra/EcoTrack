@@ -8,8 +8,19 @@ const User = require("../models/User");
 
 const router = express.Router();
 
-// Resend email service
-const resend = new Resend(process.env.RESEND_API_KEY);
+let resendClient;
+
+const getResendClient = () => {
+  if (!process.env.RESEND_API_KEY) {
+    return null;
+  }
+
+  if (!resendClient) {
+    resendClient = new Resend(process.env.RESEND_API_KEY);
+  }
+
+  return resendClient;
+};
 
 // POST /api/auth/signup
 router.post("/signup", async (req, res) => {
@@ -157,7 +168,9 @@ router.post("/forgot-password", async (req, res) => {
       });
     }
 
-    if (!process.env.RESEND_API_KEY) {
+    const resend = getResendClient();
+
+    if (!resend) {
       return res.status(500).json({
         message: "Email service is not configured",
       });
@@ -187,7 +200,8 @@ router.post("/forgot-password", async (req, res) => {
 
     user.resetOTP = hashedOTP;
     user.resetOTPExpiry = new Date(Date.now() + 5 * 60 * 1000);
-    user.resetOTPVerified = false;
+    user.resetTokenHash = null;
+    user.resetTokenExpiry = null;
 
     await user.save();
 
@@ -211,7 +225,8 @@ router.post("/forgot-password", async (req, res) => {
     if (error) {
       user.resetOTP = null;
       user.resetOTPExpiry = null;
-      user.resetOTPVerified = false;
+      user.resetTokenHash = null;
+      user.resetTokenExpiry = null;
       await user.save();
 
       console.error("Resend error:", error);
@@ -263,11 +278,6 @@ router.post("/verify-otp", async (req, res) => {
     }
 
     if (user.resetOTPExpiry.getTime() < Date.now()) {
-      user.resetOTP = null;
-      user.resetOTPExpiry = null;
-      user.resetOTPVerified = false;
-      await user.save();
-
       return res.status(400).json({
         message: "OTP has expired. Please request a new OTP.",
       });
@@ -284,11 +294,39 @@ router.post("/verify-otp", async (req, res) => {
       });
     }
 
-    user.resetOTPVerified = true;
-    await user.save();
+    const resetToken = crypto.randomBytes(32).toString("hex");
+    const resetTokenHash = crypto
+      .createHash("sha256")
+      .update(resetToken)
+      .digest("hex");
+    const resetTokenExpiry = new Date(Date.now() + 5 * 60 * 1000);
+    const result = await User.updateOne(
+      {
+        _id: user._id,
+        resetOTP: hashedOTP,
+        resetOTPExpiry: { $gt: new Date() },
+      },
+      {
+        $set: {
+          resetTokenHash,
+          resetTokenExpiry,
+        },
+        $unset: {
+          resetOTP: 1,
+          resetOTPExpiry: 1,
+        },
+      }
+    );
+
+    if (result.modifiedCount !== 1) {
+      return res.status(400).json({
+        message: "Invalid or expired OTP",
+      });
+    }
 
     return res.status(200).json({
       message: "OTP verified successfully",
+      resetToken,
     });
   } catch (error) {
     console.error("OTP verification error:", error.message);
@@ -303,16 +341,16 @@ router.post("/verify-otp", async (req, res) => {
 // Set new password after OTP verification
 router.post("/reset-password", async (req, res) => {
   try {
-    const { email, newPassword } = req.body;
+    const { resetToken, newPassword } = req.body;
 
     if (
-      typeof email !== "string" ||
+      typeof resetToken !== "string" ||
+      !resetToken ||
       typeof newPassword !== "string" ||
-      !email.trim() ||
       !newPassword
     ) {
       return res.status(400).json({
-        message: "Email and new password are required",
+        message: "Reset token and new password are required",
       });
     }
 
@@ -322,33 +360,32 @@ router.post("/reset-password", async (req, res) => {
       });
     }
 
-    const cleanEmail = email.trim().toLowerCase();
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+    const resetTokenHash = crypto
+      .createHash("sha256")
+      .update(resetToken)
+      .digest("hex");
+    const result = await User.updateOne(
+      {
+        resetTokenHash,
+        resetTokenExpiry: { $gt: new Date() },
+      },
+      {
+        $set: { password: hashedPassword },
+        $unset: {
+          resetTokenHash: 1,
+          resetTokenExpiry: 1,
+          resetOTP: 1,
+          resetOTPExpiry: 1,
+        },
+      }
+    );
 
-    const user = await User.findOne({
-      email: cleanEmail,
-    });
-
-    if (
-      !user ||
-      !user.resetOTPVerified ||
-      !user.resetOTPExpiry ||
-      user.resetOTPExpiry.getTime() < Date.now()
-    ) {
+    if (result.modifiedCount !== 1) {
       return res.status(400).json({
         message: "Please verify a valid OTP first",
       });
     }
-
-    const hashedPassword = await bcrypt.hash(newPassword, 10);
-
-    user.password = hashedPassword;
-
-    // Clear OTP data after successful password reset
-    user.resetOTP = null;
-    user.resetOTPExpiry = null;
-    user.resetOTPVerified = false;
-
-    await user.save();
 
     return res.status(200).json({
       message: "Password reset successfully. Please login.",
