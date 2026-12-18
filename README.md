@@ -124,6 +124,7 @@ Create a `.env` file inside the backend folder:
 PORT=5000
 MONGO_URI=your_mongodb_connection_string
 JWT_SECRET=your_jwt_secret
+RESEND_API_KEY=your_resend_api_key
 ```
 
 Start the backend server:
@@ -162,6 +163,7 @@ Now open the local URL provided by Vite in your browser.
 | PORT | Backend server port |
 | MONGO_URI | MongoDB Atlas connection string |
 | JWT_SECRET | Secret key for JWT authentication |
+| RESEND_API_KEY | Resend API key used to send password-reset OTP emails |
 | VITE_API_URL | Backend API base URL |
 
 **Important:** Never upload `.env` files or database credentials to GitHub.

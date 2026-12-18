@@ -12,6 +12,7 @@ function ForgotPassword({ onBackToLogin, onSuccess }) {
   const [step, setStep] = useState(1);
   const [email, setEmail] = useState("");
   const [otp, setOtp] = useState("");
+  const [resetToken, setResetToken] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
 
@@ -24,6 +25,7 @@ function ForgotPassword({ onBackToLogin, onSuccess }) {
     event.preventDefault();
     setError("");
     setMessage("");
+    setResetToken("");
 
     if (!email.trim()) {
       setError("Please enter your email.");
@@ -58,6 +60,7 @@ function ForgotPassword({ onBackToLogin, onSuccess }) {
 
     try {
       const data = await verifyOTP(email.trim(), otp.trim());
+      setResetToken(data.resetToken);
       setMessage(data.message || "OTP verified successfully.");
       setStep(3);
     } catch (err) {
@@ -86,8 +89,9 @@ function ForgotPassword({ onBackToLogin, onSuccess }) {
     setLoading(true);
 
     try {
-      const data = await resetPassword(email.trim(), newPassword);
+      const data = await resetPassword(resetToken, newPassword);
 
+      setResetToken("");
       onSuccess(
         data.message || "Password changed successfully. Please login."
       );
@@ -159,6 +163,7 @@ function ForgotPassword({ onBackToLogin, onSuccess }) {
                 onClick={() => {
                   setStep(1);
                   setOtp("");
+                  setResetToken("");
                   setError("");
                   setMessage("");
                 }}
@@ -205,7 +210,10 @@ function ForgotPassword({ onBackToLogin, onSuccess }) {
           <button
             type="button"
             className="auth-link"
-            onClick={onBackToLogin}
+            onClick={() => {
+              setResetToken("");
+              onBackToLogin();
+            }}
           >
             Back to Login
           </button>
